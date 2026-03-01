@@ -63,6 +63,44 @@ class StateTracker:
             CREATE INDEX IF NOT EXISTS idx_steps_run_id ON steps(run_id);
             CREATE INDEX IF NOT EXISTS idx_steps_status ON steps(status);
             CREATE INDEX IF NOT EXISTS idx_runs_status ON runs(status);
+
+            CREATE TABLE IF NOT EXISTS signals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                run_id TEXT NOT NULL REFERENCES runs(id),
+                agent_id TEXT NOT NULL,
+                ticker TEXT NOT NULL,
+                signal TEXT NOT NULL,
+                confidence REAL NOT NULL,
+                reasoning TEXT,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS trades (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                run_id TEXT NOT NULL REFERENCES runs(id),
+                ticker TEXT NOT NULL,
+                action TEXT NOT NULL,
+                quantity INTEGER NOT NULL,
+                price REAL NOT NULL,
+                confidence INTEGER,
+                reasoning TEXT,
+                mode TEXT NOT NULL DEFAULT 'simulate',
+                broker_order_id TEXT,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS content (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                run_id TEXT NOT NULL REFERENCES runs(id),
+                content_type TEXT NOT NULL,
+                platform TEXT NOT NULL,
+                content TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_signals_run_id ON signals(run_id);
+            CREATE INDEX IF NOT EXISTS idx_trades_run_id ON trades(run_id);
+            CREATE INDEX IF NOT EXISTS idx_content_run_id ON content(run_id);
         """)
         self.conn.commit()
 
@@ -223,6 +261,126 @@ class StateTracker:
                 f"  [{status_icon}] {step['step_id']} ({step['agent']}){attempts_str}"
             )
         print(f"\nTotal time: {summary['total_duration']:.1f}s")
+
+    def log_signal(self, run_id, agent_id, ticker, signal, confidence, reasoning=""):
+        self.conn.execute(
+            "INSERT INTO signals (run_id, agent_id, ticker, signal, confidence, reasoning, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                run_id,
+                agent_id,
+                ticker,
+                signal,
+                confidence,
+                reasoning,
+                datetime.now(timezone.utc).isoformat(),
+            ),
+        )
+        self.conn.commit()
+
+    def get_signals(self, run_id):
+        cursor = self.conn.execute(
+            "SELECT agent_id, ticker, signal, confidence, reasoning, created_at "
+            "FROM signals WHERE run_id = ? ORDER BY created_at",
+            (run_id,),
+        )
+        return [
+            dict(
+                zip(
+                    [
+                        "agent_id",
+                        "ticker",
+                        "signal",
+                        "confidence",
+                        "reasoning",
+                        "created_at",
+                    ],
+                    row,
+                )
+            )
+            for row in cursor.fetchall()
+        ]
+
+    def log_trade(
+        self,
+        run_id,
+        ticker,
+        action,
+        quantity,
+        price,
+        confidence=0,
+        reasoning="",
+        mode="simulate",
+        broker_order_id=None,
+    ):
+        self.conn.execute(
+            "INSERT INTO trades (run_id, ticker, action, quantity, price, confidence, "
+            "reasoning, mode, broker_order_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                run_id,
+                ticker,
+                action,
+                quantity,
+                price,
+                confidence,
+                reasoning,
+                mode,
+                broker_order_id,
+                datetime.now(timezone.utc).isoformat(),
+            ),
+        )
+        self.conn.commit()
+
+    def get_trades(self, run_id):
+        cursor = self.conn.execute(
+            "SELECT ticker, action, quantity, price, confidence, reasoning, mode, "
+            "broker_order_id, created_at FROM trades WHERE run_id = ? ORDER BY created_at",
+            (run_id,),
+        )
+        return [
+            dict(
+                zip(
+                    [
+                        "ticker",
+                        "action",
+                        "quantity",
+                        "price",
+                        "confidence",
+                        "reasoning",
+                        "mode",
+                        "broker_order_id",
+                        "created_at",
+                    ],
+                    row,
+                )
+            )
+            for row in cursor.fetchall()
+        ]
+
+    def log_content(self, run_id, content_type, platform, content):
+        self.conn.execute(
+            "INSERT INTO content (run_id, content_type, platform, content, created_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (
+                run_id,
+                content_type,
+                platform,
+                content,
+                datetime.now(timezone.utc).isoformat(),
+            ),
+        )
+        self.conn.commit()
+
+    def get_content(self, run_id):
+        cursor = self.conn.execute(
+            "SELECT content_type, platform, content, created_at "
+            "FROM content WHERE run_id = ? ORDER BY created_at",
+            (run_id,),
+        )
+        return [
+            dict(zip(["content_type", "platform", "content", "created_at"], row))
+            for row in cursor.fetchall()
+        ]
 
     def close(self):
         self.conn.close()
